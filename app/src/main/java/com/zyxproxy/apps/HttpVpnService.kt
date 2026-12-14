@@ -18,6 +18,13 @@ class HttpVpnService : VpnService() {
     private var proxyPort = 0
 
     override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
+        if (i?.getBooleanExtra("stop", false) == true) {
+            stopTun()
+            try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) { stopForeground(true) }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         stopTun()
 
         val user = i?.getStringExtra("u") ?: return START_NOT_STICKY
@@ -69,7 +76,7 @@ class HttpVpnService : VpnService() {
 
     override fun onRevoke() {
         stopTun()
-        try { stopForeground(true) } catch (_: Exception) {}
+        try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) { stopForeground(true) }
         stopSelf()
         super.onRevoke()
     }
@@ -91,7 +98,7 @@ class HttpVpnService : VpnService() {
 
     override fun onDestroy() {
         stopTun()
-        try { stopForeground(true) } catch (_: Exception) {}
+        try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) { stopForeground(true) }
         super.onDestroy()
     }
 }

@@ -19,6 +19,7 @@ class MainActivity : AppCompatActivity() {
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.allowFileAccess = true
+        web.settings.mediaPlaybackRequiresUserGesture = false
         web.webViewClient = WebViewClient()
         web.addJavascriptInterface(Bridge(), "Android")
         web.loadUrl("https://nikozyxofficial.my.id/dashboard.php")
@@ -39,10 +40,15 @@ class MainActivity : AppCompatActivity() {
             startForegroundService(Intent(this@MainActivity, HttpVpnService::class.java).apply {
                 putExtra("u", user); putExtra("p", pass)
                 putExtra("h", host); putExtra("port", port)
+                putExtra("stop", false)
             })
         }
-        @JavascriptInterface fun stopVpn() {
-            stopService(Intent(this@MainActivity, HttpVpnService::class.java))
+
+        @JavascriptInterface
+        fun stopVpn() {
+            startService(Intent(this@MainActivity, HttpVpnService::class.java).apply {
+                putExtra("stop", true)
+            })
         }
     }
 }
