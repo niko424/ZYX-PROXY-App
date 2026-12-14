@@ -6,7 +6,6 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
@@ -74,10 +73,10 @@ class ProxyTunnel(
                         if (b < 0) break
                         resp[total++] = b.toByte()
                         if (total >= 4 &&
-                            resp[total-4] == '\r'.code.toByte() &&
-                            resp[total-3] == '\n'.code.toByte() &&
-                            resp[total-2] == '\r'.code.toByte() &&
-                            resp[total-1] == '\n'.code.toByte()) break
+                            resp[total - 4] == '\r'.code.toByte() &&
+                            resp[total - 3] == '\n'.code.toByte() &&
+                            resp[total - 2] == '\r'.code.toByte() &&
+                            resp[total - 1] == '\n'.code.toByte()) break
                     }
                     val firstLine = String(resp, 0, minOf(total, 64)).substringBefore("\r\n")
                     if (!firstLine.contains(" 200 ")) {
@@ -86,7 +85,7 @@ class ProxyTunnel(
                         return@execute
                     }
                     flows[key] = Flow(key, sock, o, input)
-                    outTun.write(buildTcpPacket(srcIp, dstIp, srcPort, dstPort, 0, seq + 1, 0x12))
+                    outTun.write(buildTcpPacket(srcIp, dstIp, srcPort, dstPort, 0, seq + 1, 0x12, ByteArray(0)))
                     thread {
                         try {
                             val buf = ByteArray(16384)
@@ -117,7 +116,7 @@ class ProxyTunnel(
                 try {
                     flow.out.write(payload)
                     flow.out.flush()
-                    outTun.write(buildTcpPacket(srcIp, dstIp, srcPort, dstPort, ack + payload.size, seq + 1 + payload.size, 0x10))
+                    outTun.write(buildTcpPacket(srcIp, dstIp, srcPort, dstPort, ack + payload.size, seq + 1 + payload.size, 0x10, ByteArray(0)))
                 } catch (_: Exception) {}
             }
         }
@@ -142,37 +141,57 @@ class ProxyTunnel(
         srcIp: ByteArray, dstIp: ByteArray,
         srcPort: Int, dstPort: Int,
         seq: Int, ack: Int, flags: Int,
-        payload: ByteArray = ByteArray(0)
+        payload: ByteArray
     ): ByteArray {
         val totalLen = 20 + 20 + payload.size
-        val buf = ByteBuffer.allocate(totalLen)
-        buf.put(0x45)
-        buf.put(0x00)
-        buf.putShort(totalLen.toShort())
-        buf.putShort(0)
-        buf.putShort(0x4000.toShort())
-        buf.put(64.toByte())
-        buf.put(6.toByte())
-        buf.putShort(0)
-        buf.put(srcIp)
-        buf.put(dstIp)
-        buf.putShort(srcPort.toShort())
-        buf.putShort(dstPort.toShort())
-        buf.putInt(seq)
-        buf.putInt(ack)
-        buf.put((5 shl 4).toByte())
-        buf.put((flags and 0xFF).toByte())
-        buf.putShort(0xFFFF.toShort())
-        buf.putShort(0)
-        buf.putShort(0)
-        buf.put(payload)
+        val arr = ByteArray(totalLen)
+        var p = 0
 
-        val arr = buf.array()
+        arr[p++] = 0x45
+        arr[p++] = 0x00
+        arr[p++] = ((totalLen shr 8) and 0xFF).toByte()
+        arr[p++] = (totalLen and 0xFF).toByte()
+        arr[p++] = 0
+        arr[p++] = 0
+        arr[p++] = 0x40
+        arr[p++] = 0x00
+        arr[p++] = 64
+        arr[p++] = 6
+        arr[p++] = 0
+        arr[p++] = 0
+        System.arraycopy(srcIp, 0, arr, p, 4); p += 4
+        System.arraycopy(dstIp, 0, arr, p, 4); p += 4
+
+        arr[p++] = ((srcPort shr 8) and 0xFF).toByte()
+        arr[p++] = (srcPort and 0xFF).toByte()
+        arr[p++] = ((dstPort shr 8) and 0xFF).toByte()
+        arr[p++] = (dstPort and 0xFF).toByte()
+        arr[p++] = ((seq shr 24) and 0xFF).toByte()
+        arr[p++] = ((seq shr 16) and 0xFF).toByte()
+        arr[p++] = ((seq shr 8) and 0xFF).toByte()
+        arr[p++] = (seq and 0xFF).toByte()
+        arr[p++] = ((ack shr 24) and 0xFF).toByte()
+        arr[p++] = ((ack shr 16) and 0xFF).toByte()
+        arr[p++] = ((ack shr 8) and 0xFF).toByte()
+        arr[p++] = (ack and 0xFF).toByte()
+        arr[p++] = (5 shl 4).toByte()
+        arr[p++] = (flags and 0xFF).toByte()
+        arr[p++] = 0xFF.toByte()
+        arr[p++] = 0xFF.toByte()
+        arr[p++] = 0
+        arr[p++] = 0
+        arr[p++] = 0
+        arr[p++] = 0
+
+        if (payload.isNotEmpty()) {
+            System.arraycopy(payload, 0, arr, p, payload.size)
+        }
+
         val ipChk = checksum(arr, 0, 20)
-        arr[10] = (ipChk ushr 8).toByte()
+        arr[10] = ((ipChk shr 8) and 0xFF).toByte()
         arr[11] = (ipChk and 0xFF).toByte()
         val tcpChk = tcpChecksum(srcIp, dstIp, arr, 20, arr.size - 20)
-        arr[36] = (tcpChk ushr 8).toByte()
+        arr[36] = ((tcpChk shr 8) and 0xFF).toByte()
         arr[37] = (tcpChk and 0xFF).toByte()
         return arr
     }
