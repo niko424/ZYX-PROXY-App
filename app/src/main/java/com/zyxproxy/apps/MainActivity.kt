@@ -2,6 +2,7 @@ package com.zyxproxy.apps
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.net.VpnService
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -40,6 +41,8 @@ class MainActivity : AppCompatActivity() {
                 putExtra("h", host); putExtra("port", port)
             })
         }
-        @JavascriptInterface fun stopVpn() { stopService(Intent(this@MainActivity, HttpVpnService::class.java)) }
+        @JavascriptInterface fun stopVpn() {
+            stopService(Intent(this@MainActivity, HttpVpnService::class.java))
+        }
     }
 }
