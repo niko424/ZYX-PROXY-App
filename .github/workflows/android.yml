@@ -38,9 +38,10 @@ jobs:
           wget -q https://services.gradle.org/distributions/gradle-8.2-bin.zip -O /tmp/gradle.zip
           unzip -q /tmp/gradle.zip -d $HOME
           echo "$HOME/gradle-8.2/bin" >> $GITHUB_PATH
+          rm -rf $HOME/.gradle/caches/modules-2 2>/dev/null || true
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon --stacktrace
 
       - uses: actions/upload-artifact@v4
         with:
