@@ -9,8 +9,9 @@ import android.net.IpPrefix
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
-import java.io.FileDescriptor
 import java.net.Inet4Address
 import java.net.InetAddress
 
@@ -36,7 +37,6 @@ class HttpVpnService : VpnService() {
         proxyPort = intent?.getIntExtra("port", 8080) ?: 8080
         val proto = intent?.getStringExtra("proto") ?: "http"
 
-        // Resolve proxy IP sekali di sini, exclude dari VPN route biar gak loop
         val resolvedIps = try {
             InetAddress.getAllByName(proxyHost).toList()
         } catch (_: Exception) {
@@ -61,12 +61,10 @@ class HttpVpnService : VpnService() {
 
         if (Build.VERSION.SDK_INT >= 33) {
             try {
-                // DNS keluar lewat carrier (gak masuk tun)
                 builder.excludeRoute(IpPrefix(InetAddress.getByName("8.8.8.8"), 32))
                 builder.excludeRoute(IpPrefix(InetAddress.getByName("8.8.4.4"), 32))
                 builder.excludeRoute(IpPrefix(InetAddress.getByName("1.1.1.1"), 32))
                 builder.excludeRoute(IpPrefix(InetAddress.getByName("1.0.0.1"), 32))
-                // PENTING: exclude IP proxy DataImpulse biar tun2socks gak loop
                 for (addr in resolvedIps) {
                     if (addr is Inet4Address) {
                         builder.excludeRoute(IpPrefix(addr, 32))
@@ -84,11 +82,10 @@ class HttpVpnService : VpnService() {
         if (pfd == null) { stopSelf(); return START_NOT_STICKY }
         tun = pfd
 
+        val fdObj = pfd.fileDescriptor
         val rawFd = pfd.detachFd()
         try {
-            val fdObj = FileDescriptor()
-            fdObj.fd = rawFd
-            android.system.Os.fcntlInt(fdObj, android.system.OsConstants.F_SETFD, 0)
+            Os.fcntlInt(fdObj, OsConstants.F_SETFD, 0)
         } catch (_: Exception) {}
 
         try {
