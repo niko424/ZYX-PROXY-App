@@ -11,6 +11,11 @@ import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
+    private var pU: String? = null
+    private var pP: String? = null
+    private var pH: String? = null
+    private var pPort = 0
+    private var pProto = "http"
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(s: Bundle?) {
@@ -24,24 +29,40 @@ class MainActivity : AppCompatActivity() {
         web.addJavascriptInterface(Bridge(), "Android")
         web.loadUrl("https://nikozyxofficial.my.id/dashboard.php")
         setContentView(web)
-        VpnService.prepare(this)?.let { startActivityForResult(it, 101) }
+    }
+
+    private fun launch(u: String, p: String, h: String, port: Int, proto: String) {
+        startForegroundService(Intent(this, HttpVpnService::class.java).apply {
+            putExtra("u", u); putExtra("p", p)
+            putExtra("h", h); putExtra("port", port)
+            putExtra("proto", proto); putExtra("stop", false)
+        })
     }
 
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
-        if (req == 101 && res != RESULT_OK) {
-            runOnUiThread { web.loadUrl("javascript:alert('Izin VPN ditolak')") }
+        if (req == 101) {
+            if (res == RESULT_OK && pU != null && pP != null && pH != null && pPort > 0) {
+                launch(pU!!, pP!!, pH!!, pPort, pProto)
+            } else if (res != RESULT_OK) {
+                runOnUiThread { web.loadUrl("javascript:alert('Izin VPN ditolak')") }
+            }
+            pU = null; pP = null; pH = null; pPort = 0
         }
     }
 
     inner class Bridge {
         @JavascriptInterface
-        fun startVpn(user: String, pass: String, host: String, port: Int) {
-            startForegroundService(Intent(this@MainActivity, HttpVpnService::class.java).apply {
-                putExtra("u", user); putExtra("p", pass)
-                putExtra("h", host); putExtra("port", port)
-                putExtra("stop", false)
-            })
+        fun startVpn(user: String, pass: String, host: String, port: Int, proto: String) {
+            runOnUiThread {
+                val prep = VpnService.prepare(this@MainActivity)
+                if (prep != null) {
+                    pU = user; pP = pass; pH = host; pPort = port; pProto = proto
+                    startActivityForResult(prep, 101)
+                } else {
+                    launch(user, pass, host, port, proto)
+                }
+            }
         }
 
         @JavascriptInterface
