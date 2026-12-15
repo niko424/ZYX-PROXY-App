@@ -3,16 +3,15 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 android {
-    namespace 'com.zyxproxy.apps'
+    namespace 'com.zyx.proxy'
     compileSdk 34
     defaultConfig {
-        applicationId "com.zyxproxy.apps"
-        minSdk 24
+        applicationId "com.zyx.proxy"
+        minSdk 29
         targetSdk 34
         versionCode 1
         versionName "1.0"
     }
-    buildTypes { release { minifyEnabled false } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -21,5 +20,5 @@ android {
 }
 dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
-    implementation files('libs/tun2socks.aar')
+    implementation 'androidx.core:core-ktx:1.12.0'
 }
