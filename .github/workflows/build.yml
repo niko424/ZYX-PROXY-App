@@ -9,8 +9,15 @@ jobs:
       with:
         java-version: '17'
         distribution: 'temurin'
-    - uses: gradle/actions/setup-gradle@v3
-    - run: gradle assembleDebug --stacktrace
+    - name: Install Gradle 8.2
+      run: |
+        wget -q https://services.gradle.org/distributions/gradle-8.2-bin.zip
+        unzip -q gradle-8.2-bin.zip
+        echo "$PWD/gradle-8.2/bin" >> $GITHUB_PATH
+    - name: Show Gradle version
+      run: gradle --version
+    - name: Build APK
+      run: gradle assembleDebug --stacktrace --no-daemon
     - uses: actions/upload-artifact@v4
       with:
         name: ZYX-PROXY-APK
