@@ -4,28 +4,30 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
+import android.net.IpPrefix
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.io.File
+import java.net.InetAddress
 
 class HttpVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
+    private var rawFd = -1
     @Volatile private var alive = false
-    private var tunnel: ProxyTunnel? = null
+    private var procTun: Process? = null
     private var proxyHost = ""
     private var proxyPort = 0
 
     override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
         if (i?.getBooleanExtra("stop", false) == true) {
-            stopTun()
+            stopAll()
             try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) { stopForeground(true) }
             stopSelf()
             return START_NOT_STICKY
         }
 
-        stopTun()
+        stopAll()
 
         val user = i?.getStringExtra("u") ?: return START_NOT_STICKY
         val pass = i?.getStringExtra("p") ?: return START_NOT_STICKY
@@ -37,41 +39,60 @@ class HttpVpnService : VpnService() {
         val b = Builder().setSession("ZYX Proxy")
             .addAddress("10.111.222.1", 24)
             .addRoute("0.0.0.0", 0)
+            .addDnsServer("8.8.8.8")
+            .addDnsServer("1.1.1.1")
             .setMtu(1500)
         if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                b.excludeRoute(IpPrefix(InetAddress.getByName("8.8.8.8"), 32))
+                b.excludeRoute(IpPrefix(InetAddress.getByName("8.8.4.4"), 32))
+                b.excludeRoute(IpPrefix(InetAddress.getByName("1.1.1.1"), 32))
+                b.excludeRoute(IpPrefix(InetAddress.getByName("1.0.0.1"), 32))
+            } catch (_: Exception) {}
+        }
 
-        tun = b.establish()
-        if (tun == null) { stopSelf(); return START_NOT_STICKY }
+        val pfd = b.establish()
+        if (pfd == null) { stopSelf(); return START_NOT_STICKY }
+        tun = pfd
+        rawFd = pfd.detachFd()
 
-        tunnel = ProxyTunnel(proxyHost, proxyPort, user, pass)
-        alive = true
-        Thread { loopTun() }.start()
+        try {
+            val bin = File(applicationInfo.nativeLibraryDir, "libtun2socks.so")
+            bin.setExecutable(true)
+            val proxyUrl = "http://$user:$pass@$proxyHost:$proxyPort"
+            val cmd = listOf(
+                bin.absolutePath,
+                "-device", "fd://$rawFd",
+                "-proxy", proxyUrl,
+                "-loglevel", "info"
+            )
+            procTun = ProcessBuilder(cmd)
+                .redirectErrorStream(true)
+                .redirectOutput(File(filesDir, "tun2socks.log"))
+                .start()
+            alive = true
+        } catch (e: Exception) {
+            android.util.Log.e("HttpVpnService", "spawn fail: ${e.message}")
+            stopSelf()
+        }
         return START_STICKY
     }
 
-    private fun loopTun() {
-        val fd = tun?.fileDescriptor ?: return
-        val inp = FileInputStream(fd)
-        val out = FileOutputStream(fd)
-        val buf = ByteArray(32767)
-        while (alive) {
-            val n = try { inp.read(buf) } catch (_: Exception) { -1 }
-            if (n <= 0) break
-            val packet = buf.copyOf(n)
-            try { tunnel?.handlePacket(packet, out) } catch (_: Exception) {}
-        }
-    }
-
-    private fun stopTun() {
+    private fun stopAll() {
         alive = false
-        try { tunnel?.closeAll() } catch (_: Exception) {}
-        tunnel = null
+        try { procTun?.destroy() } catch (_: Exception) {}
+        procTun = null
+        if (rawFd >= 0) {
+            try { ParcelFileDescriptor.adoptFd(rawFd).close() } catch (_: Exception) {}
+            rawFd = -1
+        }
         try { tun?.close() } catch (_: Exception) {}
         tun = null
     }
 
     override fun onRevoke() {
-        stopTun()
+        stopAll()
         try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) { stopForeground(true) }
         stopSelf()
         super.onRevoke()
@@ -81,9 +102,8 @@ class HttpVpnService : VpnService() {
         val ch = "zyx_vpn"
         if (Build.VERSION.SDK_INT >= 26) {
             val mgr = getSystemService(NotificationManager::class.java)
-            if (mgr.getNotificationChannel(ch) == null) {
+            if (mgr.getNotificationChannel(ch) == null)
                 mgr.createNotificationChannel(NotificationChannel(ch, "VPN", NotificationManager.IMPORTANCE_LOW))
-            }
         }
         return Notification.Builder(this, ch)
             .setContentTitle("ZYX PROXY APPS")
@@ -93,7 +113,7 @@ class HttpVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        stopTun()
+        stopAll()
         try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) { stopForeground(true) }
         super.onDestroy()
     }
