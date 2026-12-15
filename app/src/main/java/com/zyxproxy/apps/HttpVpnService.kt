@@ -37,15 +37,11 @@ class HttpVpnService : VpnService() {
         val b = Builder().setSession("ZYX Proxy")
             .addAddress("10.111.222.1", 24)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer("1.1.1.1")
             .setMtu(1500)
         if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
 
         tun = b.establish()
-        if (tun == null) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        if (tun == null) { stopSelf(); return START_NOT_STICKY }
 
         tunnel = ProxyTunnel(proxyHost, proxyPort, user, pass)
         alive = true
