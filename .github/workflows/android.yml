@@ -1,8 +1,10 @@
 name: Android APK Builder
+
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,17 +16,34 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
       - name: Install Gradle 8.2
         run: |
           wget -q https://services.gradle.org/distributions/gradle-8.2-bin.zip -O /tmp/gradle.zip
           unzip -q /tmp/gradle.zip -d $HOME
           echo "$HOME/gradle-8.2/bin" >> $GITHUB_PATH
 
-      - name: Accept licenses
-        run: yes | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --licenses || true
+      - name: Install NDK
+        run: |
+          yes | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;25.2.9519653"
 
-      - name: Install SDK components
-        run: $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+      - name: Build go-tun2socks AAR
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
+          export ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/25.2.9519653
+          export ANDROID_HOME=$ANDROID_SDK_ROOT
+          gomobile init
+          git clone --depth 1 https://github.com/eycorsican/go-tun2socks.git /tmp/go-tun2socks
+          cd /tmp/go-tun2socks
+          go mod download || true
+          gomobile bind -v -target=android/arm64 -androidapi 24 -o $GITHUB_WORKSPACE/app/libs/tun2socks.aar ./mobile
+          ls -lh $GITHUB_WORKSPACE/app/libs/tun2socks.aar
 
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon

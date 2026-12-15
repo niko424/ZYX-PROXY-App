@@ -9,15 +9,12 @@ import android.net.IpPrefix
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.system.Os
-import android.system.OsConstants
-import java.io.File
+import java.lang.reflect.Method
 import java.net.Inet4Address
 import java.net.InetAddress
 
 class HttpVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
-    private var procTun: Process? = null
     private var proxyHost = ""
     private var proxyPort = 0
 
@@ -37,83 +34,81 @@ class HttpVpnService : VpnService() {
         proxyPort = intent?.getIntExtra("port", 8080) ?: 8080
         val proto = intent?.getStringExtra("proto") ?: "http"
 
-        val resolvedIps = try {
-            InetAddress.getAllByName(proxyHost).toList()
-        } catch (_: Exception) {
-            emptyList()
-        }
-        val proxyIp = resolvedIps.firstOrNull { it is Inet4Address }?.hostAddress ?: proxyHost
-
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(1, buildNotif(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(1, buildNotif())
         }
 
-        val builder = Builder()
-            .setSession("ZYX Proxy")
-            .addAddress("10.111.222.1", 24)
-            .addRoute("0.0.0.0", 0)
-            .addDnsServer("8.8.8.8")
-            .addDnsServer("1.1.1.1")
-            .setMtu(1500)
-        if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
-
-        if (Build.VERSION.SDK_INT >= 33) {
+        Thread {
             try {
-                builder.excludeRoute(IpPrefix(InetAddress.getByName("8.8.8.8"), 32))
-                builder.excludeRoute(IpPrefix(InetAddress.getByName("8.8.4.4"), 32))
-                builder.excludeRoute(IpPrefix(InetAddress.getByName("1.1.1.1"), 32))
-                builder.excludeRoute(IpPrefix(InetAddress.getByName("1.0.0.1"), 32))
-                for (addr in resolvedIps) {
-                    if (addr is Inet4Address) {
-                        builder.excludeRoute(IpPrefix(addr, 32))
-                    }
+                val resolved = try {
+                    InetAddress.getAllByName(proxyHost).toList()
+                } catch (_: Exception) { emptyList() }
+
+                val builder = Builder()
+                    .setSession("ZYX Proxy")
+                    .addAddress("10.111.222.1", 24)
+                    .addRoute("0.0.0.0", 0)
+                    .addDnsServer("8.8.8.8")
+                    .addDnsServer("1.1.1.1")
+                    .setMtu(1500)
+                if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
+
+                if (Build.VERSION.SDK_INT >= 33) {
+                    try {
+                        builder.excludeRoute(IpPrefix(InetAddress.getByName("8.8.8.8"), 32))
+                        builder.excludeRoute(IpPrefix(InetAddress.getByName("8.8.4.4"), 32))
+                        builder.excludeRoute(IpPrefix(InetAddress.getByName("1.1.1.1"), 32))
+                        builder.excludeRoute(IpPrefix(InetAddress.getByName("1.0.0.1"), 32))
+                        for (a in resolved) {
+                            if (a is Inet4Address) builder.excludeRoute(IpPrefix(a, 32))
+                        }
+                    } catch (_: Exception) {}
                 }
-            } catch (_: Exception) {}
-        }
 
-        val pfd = try {
-            builder.establish()
-        } catch (e: Exception) {
-            android.util.Log.e("HttpVpnService", "establish fail: ${e.message}")
-            null
-        }
-        if (pfd == null) { stopSelf(); return START_NOT_STICKY }
-        tun = pfd
+                val pfd = builder.establish() ?: run { stopSelf(); return@Thread }
+                tun = pfd
 
-        val fdObj = pfd.fileDescriptor
-        val rawFd = pfd.detachFd()
-        try {
-            Os.fcntlInt(fdObj, OsConstants.F_SETFD, 0)
-        } catch (_: Exception) {}
+                val proxyType = if (proto.equals("socks5", true)) "socks5" else "http"
+                val proxyAddr = "$proxyHost:$proxyPort"
 
-        try {
-            val bin = File(applicationInfo.nativeLibraryDir, "libtun2socks.so")
-            bin.setExecutable(true)
-            val scheme = if (proto.equals("socks5", true)) "socks5" else "http"
-            val proxyUrl = "$scheme://$user:$pass@$proxyIp:$proxyPort"
-            val logFile = File(filesDir, "tun2socks.log")
-            procTun = ProcessBuilder(
-                bin.absolutePath,
-                "-device", "fd://$rawFd",
-                "-proxy", proxyUrl,
-                "-loglevel", "info"
-            )
-                .directory(filesDir)
-                .redirectErrorStream(true)
-                .redirectOutput(logFile)
-                .start()
-        } catch (e: Exception) {
-            android.util.Log.e("HttpVpnService", "spawn fail: ${e.message}")
-            stopSelf()
-        }
+                System.loadLibrary("gojni")
+
+                val method = findStartMethod()
+                if (method == null) {
+                    android.util.Log.e("HttpVpnService", "startTun2Socks method not found")
+                    stopSelf()
+                    return@Thread
+                }
+
+                method.invoke(null, pfd.fd.toLong(), 1500L, proxyType, proxyAddr, user, pass, "drop")
+                android.util.Log.i("HttpVpnService", "go-tun2socks started fd=${pfd.fd}")
+            } catch (e: Throwable) {
+                android.util.Log.e("HttpVpnService", "start fail: ${e.message}", e)
+                stopSelf()
+            }
+        }.start()
+
         return START_STICKY
     }
 
+    private fun findStartMethod(): Method? {
+        val classes = listOf("mobile.Mobile", "tun2socks.Tun2Socks", "go.mobile.Mobile")
+        for (cn in classes) {
+            try {
+                val cls = Class.forName(cn)
+                for (m in cls.methods) {
+                    if (m.name.equals("startTun2Socks", ignoreCase = true) && m.parameterTypes.size == 7) {
+                        return m
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
     private fun stopAll() {
-        try { procTun?.destroy() } catch (_: Exception) {}
-        procTun = null
         try { tun?.close() } catch (_: Exception) {}
         tun = null
     }
